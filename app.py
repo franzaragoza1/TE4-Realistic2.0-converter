@@ -245,6 +245,8 @@ SKILL_WHITELIST = {
 
 EXCLUDED_PREFIXES = ("anim", "st_", "force", "headscale")
 
+TOTAL_POINTS_BUDGET = 2345   # Fixed career budget: TotalPoints = budget − Σ whitelist skills
+
 
 # ─────────────────────────────────────────────
 #  HELPERS
@@ -265,8 +267,8 @@ def is_skill_key(key: str, value: str) -> bool:
 
 
 def realista_formula(x: int) -> int:
-    """REALISTA 2.0: (-x² + 235x) // 150  →  100→90, 0→0"""
-    return (-(x ** 2) + 235 * x) // 150
+    """Ingame Realistic mode: 30 + 60 * x / 100  →  100→90, 0→30"""
+    return 30 + (60 * x) // 100
 
 
 def read_ini(text: str) -> configparser.RawConfigParser:
@@ -275,6 +277,18 @@ def read_ini(text: str) -> configparser.RawConfigParser:
     p.optionxform = str
     p.read_string(text)
     return p
+
+
+def compute_total_points(parser: configparser.RawConfigParser) -> int | None:
+    """TotalPoints = TOTAL_POINTS_BUDGET − Σ(whitelist skills)."""
+    if "Section" not in parser:
+        return None
+    total = sum(
+        int(val.strip())
+        for key, val in parser["Section"].items()
+        if is_skill_key(key, val)
+    )
+    return TOTAL_POINTS_BUDGET - total
 
 
 def apply_realista(parser: configparser.RawConfigParser):
@@ -287,6 +301,14 @@ def apply_realista(parser: configparser.RawConfigParser):
             new  = realista_formula(orig)
             parser["Section"][key] = str(new)
             changes[key] = (orig, new)
+    # Recalculate TotalPoints after skill conversion
+    new_tp = compute_total_points(parser)
+    if new_tp is not None:
+        for key in parser["Section"]:
+            if key.lower() == "totalpoints":
+                changes["__totalpoints__"] = (int(parser["Section"][key]), new_tp)
+                parser["Section"][key] = str(new_tp)
+                break
     return changes
 
 
@@ -311,7 +333,7 @@ st.markdown("""
 <div class="hero-wrap">
     <p class="hero-eyebrow">🎾 &nbsp; Game Build Editor</p>
     <h1 class="hero-title">REALISTA 2.0</h1>
-    <p class="hero-sub">Upload · Convert · Download &nbsp;—&nbsp; INI skill converter with quadratic balance formula</p>
+    <p class="hero-sub">Upload · Convert · Download &nbsp;—&nbsp; INI skill converter using the in-game Realistic mode formula</p>
     <div class="glow-line"></div>
 </div>
 """, unsafe_allow_html=True)
@@ -338,7 +360,7 @@ with col_formula:
     st.markdown("#### 📐 REALISTA 2.0")
     st.markdown("""
     <div class="formula-box">
-        y = ⌊ &minus;(1/150) · x² + (47/30) · x ⌋
+        Ingame Skill = 30 + 60 &times; Skill / 100
     </div>
     """, unsafe_allow_html=True)
     st.caption(
@@ -418,7 +440,7 @@ if uploaded is not None:
     with col_note:
         st.markdown(
             "<p style='color:rgba(255,255,255,.35); font-size:.88rem; margin-top:.7rem'>"
-            "Applies the quadratic formula to all whitelisted skills. "
+            "Applies the Realistic mode formula to all whitelisted skills. "
             "Everything else (flags, cosmetics, match stats) stays untouched."
             "</p>",
             unsafe_allow_html=True,
@@ -444,6 +466,9 @@ if uploaded is not None:
         st.markdown('<span class="step-badge step-3">③ Comparison</span>', unsafe_allow_html=True)
         st.markdown("#### 📊 Stats before → after REALISTA 2.0")
 
+        # Separate TotalPoints entry from skill rows
+        tp_change = changes.pop("__totalpoints__", None)
+
         rows = []
         for key, (orig, new) in sorted(changes.items(), key=lambda x: x[0].lower()):
             delta = new - orig
@@ -467,6 +492,26 @@ if uploaded is not None:
 
         styled = df.style.map(colour_delta, subset=["Δ Delta"])
         st.dataframe(styled, use_container_width=True, hide_index=True, height=480)
+
+        # ── TotalPoints banner ─────────────────
+        if tp_change:
+            tp_orig, tp_new = tp_change
+            tp_delta = tp_new - tp_orig
+            tp_color = "#34d399" if tp_delta > 0 else "#f87171" if tp_delta < 0 else "rgba(255,255,255,.4)"
+            st.markdown(f"""
+            <div class="glass" style="display:flex; align-items:center; gap:1.4rem; flex-wrap:wrap; margin-top:.8rem;">
+                <div style="font-size:1.8rem">🎯</div>
+                <div>
+                    <div style="font-weight:700; font-size:1rem; color:#e8e2ff">TotalPoints (puntos restantes)</div>
+                    <div style="margin-top:.3rem; font-size:1.1rem;">
+                        <span style="color:rgba(255,255,255,.45)">{tp_orig}</span>
+                        <span style="color:rgba(255,255,255,.3)"> → </span>
+                        <span style="font-weight:800; color:#a78bfa">{tp_new}</span>
+                        <span style="margin-left:.6rem; font-weight:700; color:{tp_color}">({tp_delta:+d})</span>
+                    </div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
 
         deltas    = [v[1] - v[0] for v in changes.values()]
         avg_d     = sum(deltas) / len(deltas) if deltas else 0
